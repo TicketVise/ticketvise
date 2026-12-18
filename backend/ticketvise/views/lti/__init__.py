@@ -1,5 +1,6 @@
 import json
 import os
+import logging
 from jwcrypto.jwk import JWK
 from django.contrib.auth import login
 from django.contrib.auth.hashers import make_password
@@ -22,6 +23,7 @@ from ticketvise.models.lti import LTIDeployment, LTIDomain
 from ticketvise.views.api.lti import LTIDomainSerializer
 from ticketvise.security.token import token_expire_handler
 
+logger = logging.getLogger(__name__)
 
 def LTIConfigJSONView(request):
     template_name = "lti-canvas.json"
@@ -73,6 +75,7 @@ def LTILoginView(request):
         
 def handle_lti_user(message_launch: DjangoMessageLaunch) -> User:
     message_launch_data = message_launch.get_launch_data()
+    logger.info(message_launch_data)
     user = None
     user_id = message_launch_data["sub"]
 
@@ -87,18 +90,22 @@ def handle_lti_user(message_launch: DjangoMessageLaunch) -> User:
     if not User.objects.filter(lti_id=user_id).exists():
         # Create new user
         if "email" not in message_launch_data:
-            print("No email for user", message_launch_data)
+            logger.info("No email for user", message_launch_data)
             return
         if message_launch_data["name"] != "Test student":
-            user = User.objects.create(
-                first_name=message_launch_data["given_name"],
-                last_name=message_launch_data["family_name"],
-                username=message_launch_data["name"],
-                email=message_launch_data["email"],
-                lti_id=user_id, # use new lti1.3 user_id
-                password=make_password(None),
-                avatar_url=message_launch_data["picture"],
-            )
+            try:
+                user = User.objects.create(
+                    first_name=message_launch_data["given_name"],
+                    last_name=message_launch_data["family_name"],
+                    username=message_launch_data["https://purl.imsglobal.org/spec/lti/claim/lis"]["person_sourcedid"],
+                    email=message_launch_data["email"],
+                    lti_id=user_id, # use new lti1.3 user_id
+                    password=make_password(None),
+                    avatar_url=message_launch_data["picture"],
+                )
+            except Exception as e:
+                logger.info(f"Error creating user: {e}")
+                return None
     else:
         # Update user data
         user = User.objects.filter(lti_id=user_id).first()
@@ -107,7 +114,15 @@ def handle_lti_user(message_launch: DjangoMessageLaunch) -> User:
         if "email" in message_launch_data:
             user.email = message_launch_data["email"]
         user.avatar_url = message_launch_data["picture"]
-        user.save()
+        
+        if user.username != message_launch_data["https://purl.imsglobal.org/spec/lti/claim/lis"]["person_sourcedid"]:
+            user.username = message_launch_data["https://purl.imsglobal.org/spec/lti/claim/lis"]["person_sourcedid"]
+
+        try:
+            user.save()
+        except Exception as e:
+            logger.info(f"Error updating user: {e}")
+            return user
         
     return user
 
@@ -154,7 +169,7 @@ def update_inbox_users(inbox: Inbox, message_launch: DjangoMessageLaunch):
     members = nrps.get_members()
     
     for member in members:
-        print(member)
+        logger.info(member)
         new_user = None
         user_id = member["user_id"]
 
@@ -169,23 +184,30 @@ def update_inbox_users(inbox: Inbox, message_launch: DjangoMessageLaunch):
         if not User.objects.filter(lti_id=user_id).exists():
             # Create new user
             if "email" not in member:
-                print("No email for user", member)
+                logger.info("No email for user", member)
                 return
-            if member["name"] != "Test student":
-                new_user = User.objects.create(
-                    first_name=member["given_name"],
-                    last_name=member["family_name"],
-                    username=member["name"],
-                    email=member["email"],
-                    lti_id=user_id, # use new lti1.3 user_id
-                    password=make_password(None),
-                    avatar_url=member["picture"],
-                )
+            if member["name"] != "Test Student":
+                try:
+                    new_user = User.objects.create(
+                        first_name=member["given_name"],
+                        last_name=member["family_name"],
+                        username=member["lis_person_sourcedid"],
+                        email=member["email"],
+                        lti_id=user_id, # use new lti1.3 user_id
+                        password=make_password(None),
+                        avatar_url=member["picture"],
+                    )
+                except Exception as e:
+                    logger.info(f"Error creating user: {e}")
+                    continue
         else:
             # Update user data
             new_user = User.objects.filter(lti_id=user_id).first()
             new_user.first_name = member["given_name"]
             new_user.last_name = member["family_name"]
+            
+            if new_user.username != member["lis_person_sourcedid"]:
+                new_user.username = member["lis_person_sourcedid"]
             
             if member.get("email"):
                 new_user.email = member["email"]
@@ -194,7 +216,11 @@ def update_inbox_users(inbox: Inbox, message_launch: DjangoMessageLaunch):
             if member.get("picture"):
                 new_user.avatar_url = member["picture"]
 
-            new_user.save()
+            try:
+                new_user.save()
+            except Exception as e:
+                logger.info(f"Error saving user: {e}")
+                continue
             
         jwt_body = {}
         jwt_body["https://purl.imsglobal.org/spec/lti/claim/roles"] = member["roles"]
@@ -224,10 +250,13 @@ def LTILaunchView(request):
         return HttpResponse("Invalid launch")
     
     message_launch_data = message_launch.get_launch_data()
-    print(message_launch_data)
+    logger.info(message_launch_data)
     
     # Check if user exists and create if not
     user = handle_lti_user(message_launch)
+    
+    if user is None:
+        return HttpResponse("Error creating user")
     
     # Future: Show admin dashboard
     # if message_launch.check_staff_access():
