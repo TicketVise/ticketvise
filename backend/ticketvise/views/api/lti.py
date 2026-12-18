@@ -1,10 +1,12 @@
+from django.db.models import Count, F, Q
+from django.db.models.functions import ExtractYear
 from rest_framework.serializers import ModelSerializer, SerializerMethodField
 from rest_framework.generics import ListAPIView, RetrieveAPIView
-from ticketvise.models.user import UserInbox
+from ticketvise.models.user import Role, UserInbox
 from ticketvise.models.ticket import Ticket
 from ticketvise.models.inbox import Inbox
 from ticketvise.models.lti import LTIDomain, LTIClient, LTIDeployment
-from ticketvise.views.api.inbox import InboxSerializer
+from ticketvise.views.api import UserSerializer
 from ticketvise.views.api.security import UserIsSuperUserPermission
 
 
@@ -14,28 +16,72 @@ class LTIDeploymentSerializer(ModelSerializer):
         fields = '__all__'
         
         
+COORDINATOR_FIELDS = ["id", "first_name", "last_name", "username", "avatar_url"]
+
+
+class DeploymentInboxSerializer(ModelSerializer):
+    """
+    Lightweight inbox representation for the admin deployment overview. The coordinator of every inbox is looked up
+    in bulk by :class:`LTIDeploymentWithInboxesSerializer` and passed via the ``coordinators`` context, so serializing
+    an inbox does not query the database.
+    """
+    coordinator = SerializerMethodField()
+
+    def get_coordinator(self, obj):
+        # Like InboxSerializer, an inbox without coordinator gets an object with empty fields instead of null.
+        return UserSerializer(self.context['coordinators'].get(obj.id), fields=COORDINATOR_FIELDS).data
+
+    class Meta:
+        model = Inbox
+        fields = ["id", "name", "color", "image", "scheduling_algorithm", "lti_context_label", "is_active",
+                  "date_created", "coordinator"]
+
+
 class LTIDeploymentWithInboxesSerializer(ModelSerializer):
     inboxes = SerializerMethodField()
     statistics = SerializerMethodField()
-    
-    def get_inboxes(self, obj):
-        return InboxSerializer(Inbox.objects.filter(deployment_id=obj.id).order_by('date_created').reverse(), many=True).data
-    
-    def get_statistics(self, obj):
-        stats = {}
 
-        stats['tickets'] = sum(Ticket.objects.filter(inbox=inbox['id']).count() for inbox in self.get_inboxes(obj))
-        inboxes = [inbox['id'] for inbox in self.get_inboxes(obj)]
-        stats['users'] = UserInbox.objects.filter(inbox__in=inboxes).distinct('user').count()
-        
-        years = set(userInbox.date_created.year for userInbox in UserInbox.objects.filter(inbox__in=inboxes))
-        stats['usersPerYear'] = {
-            'labels': years,
-            'data': [sum(UserInbox.objects.filter(inbox=inbox['id'], date_created__year=year).count() for inbox in self.get_inboxes(obj)) for year in years]
+    def get_inboxes(self, obj):
+        inboxes = list(Inbox.objects.filter(deployment_id=obj.id).order_by('-date_created'))
+        context = {**self.context, 'coordinators': self.get_coordinators(obj, inboxes)}
+        return DeploymentInboxSerializer(inboxes, many=True, context=context).data
+
+    @staticmethod
+    def get_coordinators(obj, inboxes):
+        """
+        Same rules as :meth:`Inbox.get_coordinator`, but for all inboxes of the deployment in a single query: the
+        visible coordinator if one is set (and still a member), otherwise the manager that joined TicketVise first.
+        """
+        relationships = UserInbox.objects.filter(inbox__deployment_id=obj.id) \
+            .filter(Q(role=Role.MANAGER) | Q(user_id=F('inbox__visible_coordinator_id'))) \
+            .select_related('user').order_by('user__date_created', 'user_id')
+
+        visible = {inbox.id: inbox.visible_coordinator_id for inbox in inboxes}
+        coordinators = {}
+        for relationship in relationships:
+            inbox_id = relationship.inbox_id
+            if visible[inbox_id]:
+                if relationship.user_id == visible[inbox_id]:
+                    coordinators[inbox_id] = relationship.user
+            elif relationship.role == Role.MANAGER:
+                coordinators.setdefault(inbox_id, relationship.user)
+
+        return coordinators
+
+    def get_statistics(self, obj):
+        user_inboxes = UserInbox.objects.filter(inbox__deployment_id=obj.id)
+        users_per_year = user_inboxes.annotate(year=ExtractYear('date_created')) \
+            .values('year').annotate(count=Count('id')).order_by('year')
+
+        return {
+            'tickets': Ticket.objects.filter(inbox__deployment_id=obj.id).count(),
+            'users': user_inboxes.values('user_id').distinct().count(),
+            'usersPerYear': {
+                'labels': [row['year'] for row in users_per_year],
+                'data': [row['count'] for row in users_per_year],
+            },
         }
 
-        return stats
-    
     class Meta:
         model = LTIDeployment
         fields = ['id', 'client_id', 'deployment_id', 'name', 'description', 'inboxes', 'statistics']
