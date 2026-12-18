@@ -9,6 +9,7 @@ from ticketvise.models.inbox import Inbox
 from ticketvise.models.label import Label
 from ticketvise.models.ticket import Ticket, Status
 from ticketvise.models.user import User, UserInbox, Role
+from ticketvise.models.lti import LTIDomain, LTIClient, LTIDeployment
 
 
 class Command(BaseCommand):
@@ -34,3 +35,4 @@ class Command(BaseCommand):
         Ticket.objects.all().delete()
         UserInbox.objects.all().delete()
         User.objects.all().delete()
+        LTIDomain.objects.all().delete()

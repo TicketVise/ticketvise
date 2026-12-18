@@ -328,7 +328,7 @@ export default {
     selectAdmin() {
       const payload = {
         username: "admin",
-        password: "admin193",
+        password: "password",
       };
 
       this.$store
@@ -337,8 +337,8 @@ export default {
     },
     selectCoordinator() {
       const payload = {
-        username: "c.mcauliffe",
-        password: "admin193",
+        username: "I.Windler",
+        password: "password",
       };
 
       this.$store
@@ -347,16 +347,16 @@ export default {
     },
     selectAssistant() {
       const payload = {
-        username: 'jelleassistant',
-        password: 'admin193'
+        username: 'C.Johnson',
+        password: 'password'
       }
 
       this.$store.dispatch('login', payload).catch((_) => (this.error = 'Incorrect username or password.'))
     },
     selectStudent() {
       const payload = {
-        username: "e.dijkstra",
-        password: "admin193",
+        username: "J.Kassulke",
+        password: "password",
       };
 
       this.$store
