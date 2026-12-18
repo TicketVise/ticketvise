@@ -1,6 +1,7 @@
 import json
 import os
 import logging
+from urllib.parse import parse_qs, urlsplit
 from jwcrypto.jwk import JWK
 from django.contrib.auth import login
 from django.contrib.auth.hashers import make_password
@@ -22,6 +23,7 @@ from ticketvise.models.user import User, UserInbox, Role
 from ticketvise.models.lti import LTIDeployment, LTIDomain
 from ticketvise.views.api.lti import LTIDomainSerializer
 from ticketvise.security.token import token_expire_handler
+from ticketvise.views.lti.lms import get_inbox_ticket, strip_query, update_inbox_lms_course
 
 logger = logging.getLogger(__name__)
 
@@ -69,9 +71,12 @@ def LTILoginView(request):
 
     oidc_login = DjangoOIDCLogin(request, tool_conf, launch_data_storage=launch_data_storage)
     target_link_uri = get_launch_url(request)
+    # The target link may carry a query string (e.g. "?ticket=12" for links that open a specific
+    # ticket). The redirect_uri must exactly match one registered in the LMS developer key, so
+    # strip the query here; the full target link is read from the launch claims instead.
     return oidc_login \
         .enable_check_cookies() \
-        .redirect(target_link_uri)
+        .redirect(strip_query(target_link_uri))
         
 def handle_lti_user(message_launch: DjangoMessageLaunch) -> User:
     message_launch_data = message_launch.get_launch_data()
@@ -288,6 +293,12 @@ def LTILaunchView(request):
     if inbox.deployment_id is None:
         inbox.deployment_id = deployment
         inbox.save()
+
+    # Remember the LMS course, used to link to tickets through the LMS (e.g. in emails)
+    target_link_uri = message_launch_data.get("https://purl.imsglobal.org/spec/lti/claim/target_link_uri", "")
+    presentation = message_launch_data.get("https://purl.imsglobal.org/spec/lti/claim/launch_presentation") or {}
+    custom = message_launch_data.get("https://purl.imsglobal.org/spec/lti/claim/custom") or {}
+    update_inbox_lms_course(inbox, presentation.get("return_url"), custom.get("course_id"))
     
     # Set user role
     update_user_role(user, inbox, message_launch)
@@ -305,5 +316,10 @@ def LTILaunchView(request):
     # Retrieving token of user, checking if not expired otherwise a create new one.
     token, _ = Token.objects.get_or_create(user=user)
     _, token = token_expire_handler(token)
+
+    # Open a specific ticket when requested via the target link, e.g. from an email notification
+    ticket = get_inbox_ticket(inbox, parse_qs(urlsplit(target_link_uri).query).get("ticket", [None])[0])
+    if ticket:
+        return redirect(f'/inboxes/{inbox.id}/tickets/{ticket.ticket_inbox_id}?token={token.key}')
 
     return redirect(f'/inboxes/{inbox.id}/overview?token={token.key}')

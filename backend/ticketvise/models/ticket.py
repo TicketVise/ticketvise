@@ -9,6 +9,7 @@ Contains all entity sets for the ticket database and TicketStatusChangedNotifica
 """
 import logging
 from secrets import token_urlsafe
+from urllib.parse import urlencode
 
 from django.db import models, transaction
 from django.db.models import Max
@@ -17,6 +18,7 @@ from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 from model_utils.managers import InheritanceManager
 
+from ticketvise import settings
 from ticketvise.middleware import CurrentUserMiddleware
 from ticketvise.models.label import Label
 from ticketvise.models.notification.assigned import TicketAssignedNotification
@@ -72,6 +74,22 @@ class Ticket(models.Model):
 
     class Meta:
         unique_together = ("ticket_inbox_id", "inbox")
+
+    def get_lms_url(self):
+        """
+        Link that opens this ticket inside the LMS (Canvas) course, so the user is logged in
+        through a regular LTI launch. The launch view redirects to the ticket based on the
+        ``ticket`` query parameter of the target link.
+
+        :return: The URL, or ``None`` if the LMS course of the inbox is not known yet.
+        """
+        inbox = self.inbox
+        if not inbox.lms_base_url or not inbox.lms_course_id:
+            return None
+
+        launch_url = f"{settings.LTI_HOST}/lti/launch?{urlencode({'ticket': self.id})}"
+        return (f"{inbox.lms_base_url}/courses/{inbox.lms_course_id}"
+                f"/external_tools/retrieve?{urlencode({'url': launch_url})}")
 
     def add_label(self, label):
         """

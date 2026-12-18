@@ -49,6 +49,7 @@ class Notification(models.Model):
                 "title": self.content,
                 "ticket": self.ticket,
                 "comments": self.get_email_comments(),
+                "url": self.ticket.get_lms_url(),
             },
             self.ticket.inbox.smtp_server if self.ticket.inbox.email_enabled else None,
             self.ticket.inbox.smtp_port if self.ticket.inbox.email_enabled else None,

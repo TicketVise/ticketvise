@@ -54,6 +54,11 @@ class Inbox(models.Model):
     deployment_id = models.ForeignKey("LTIDeployment", on_delete=models.CASCADE, null=True, blank=True)
     lti_context_label = models.CharField(max_length=255, null=True, blank=True)
     lti_context_id = models.CharField(max_length=255, null=True, blank=True, unique=True)
+    # Base URL (e.g. "https://canvas.uva.nl") and course id of the LMS course this inbox is
+    # launched from. Stored on every LTI 1.3 launch and used to build links that open a ticket
+    # through the LMS, e.g. in email notifications.
+    lms_base_url = models.CharField(max_length=255, null=True, blank=True)
+    lms_course_id = models.CharField(max_length=255, null=True, blank=True)
     name = models.CharField(max_length=100)
     color = models.CharField(max_length=7, validators=[validate_hex_color], default=random_preselected_color)
     image = models.ImageField(upload_to=inbox_directory_path, max_length=1000, null=True, blank=True)
