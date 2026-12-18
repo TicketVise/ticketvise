@@ -1,10 +1,12 @@
 <script>
 import { defineComponent } from 'vue'
 import { HorizontalBar } from 'vue3-chart-v2'
+import nonReactiveChart from './nonReactiveChart'
 
 export default defineComponent({
   name: 'HorizontalBarChart',
   extends: HorizontalBar,
+  mixins: [nonReactiveChart],
   props: {
     data: {
       type: Object,
